@@ -1,0 +1,1855 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>无限3D迷宫</title>
+    <style>
+        :root {
+            --bg: #0a0a14;
+            --accent: #ffaa00;
+            --danger: #ff3344;
+            --text: #e0e0e0;
+            --text-dim: #888;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            background: var(--bg);
+            font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            overflow: hidden;
+            height: 100vh;
+            width: 100vw;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        canvas { display: block; }
+
+        /* ===== Overlay System ===== */
+        .overlay {
+            position: fixed;
+            inset: 0;
+            display: flex; align-items: center; justify-content: center;
+            z-index: 10;
+            pointer-events: none;
+            transition: opacity 0.4s;
+        }
+        .overlay.active { pointer-events: all; }
+        .overlay:not(.active) { opacity: 0; pointer-events: none; }
+
+        /* Menu */
+        #menu-screen {
+            flex-direction: column;
+            background: radial-gradient(ellipse at center, rgba(10,10,30,0.92), rgba(5,5,15,0.98));
+        }
+        #menu-screen h1 {
+            font-size: clamp(2rem, 6vw, 4rem);
+            color: var(--accent);
+            text-shadow: 0 0 40px rgba(255,170,0,0.5), 0 0 80px rgba(255,170,0,0.2);
+            letter-spacing: 0.1em;
+            margin-bottom: 0.5em;
+        }
+        #menu-screen .subtitle {
+            color: var(--text-dim);
+            font-size: 1.1rem;
+            margin-bottom: 2em;
+        }
+        #menu-screen .controls-hint {
+            display: flex; gap: 2em; margin-bottom: 2.5em;
+            color: var(--text-dim);
+            font-size: 0.95rem;
+        }
+        #menu-screen .controls-hint span {
+            display: flex; align-items: center; gap: 0.5em;
+        }
+        #menu-screen .controls-hint kbd {
+            background: rgba(255,255,255,0.08);
+            border: 1px solid rgba(255,255,255,0.15);
+            border-radius: 6px;
+            padding: 0.3em 0.7em;
+            font-family: inherit;
+            font-size: 0.85em;
+            color: #ccc;
+        }
+
+        .btn {
+            padding: 0.9em 2.5em;
+            font-size: 1.15rem;
+            font-weight: 700;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            letter-spacing: 0.05em;
+            transition: transform 0.15s, box-shadow 0.15s, background 0.2s;
+            font-family: inherit;
+        }
+        .btn:hover { transform: translateY(-2px); }
+        .btn:active { transform: translateY(0); }
+
+        .btn-primary {
+            background: var(--accent); color: #1a1a1a;
+            box-shadow: 0 0 30px rgba(255,170,0,0.35);
+        }
+        .btn-primary:hover {
+            background: #ffbb33;
+            box-shadow: 0 0 45px rgba(255,170,0,0.5);
+        }
+
+        .btn-danger {
+            background: var(--danger); color: #fff;
+            box-shadow: 0 0 25px rgba(255,51,68,0.3);
+        }
+
+        /* Game UI */
+        #game-ui { align-items: flex-start; }
+        #timer {
+            position: fixed;
+            top: 24px; left: 50%; transform: translateX(-50%);
+            font-size: clamp(2rem, 5vw, 3.5rem);
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+            color: #4f4;
+            text-shadow: 0 0 20px rgba(68,255,68,0.5);
+            transition: color 0.3s, text-shadow 0.3s;
+            z-index: 11;
+        }
+        #timer.warning { color: #fa0; text-shadow: 0 0 20px rgba(255,170,0,0.5); }
+        #timer.danger { color: #f33; text-shadow: 0 0 20px rgba(255,51,51,0.5); animation: pulse 0.6s infinite alternate; }
+
+        @keyframes pulse {
+            from { opacity: 1; }
+            to { opacity: 0.5; }
+        }
+
+        #hint-text {
+            position: fixed;
+            bottom: 80px; left: 50%; transform: translateX(-50%);
+            color: var(--text-dim);
+            font-size: 0.9rem;
+            z-index: 11;
+            transition: opacity 0.8s;
+        }
+        #hint-text.hidden { opacity: 0; }
+
+        /* Minimap */
+        #minimap-wrap {
+            position: fixed;
+            top: 16px; right: 16px;
+            width: 150px; height: 150px;
+            border: 2px solid rgba(255,255,255,0.15);
+            border-radius: 8px;
+            overflow: hidden;
+            z-index: 11;
+            background: rgba(0,0,0,0.6);
+            transition: opacity 0.3s;
+        }
+        #minimap-wrap.hidden { opacity: 0; }
+        #minimap {
+            width: 100%; height: 100%;
+            display: block;
+        }
+
+        /* End Screen */
+        #end-screen {
+            flex-direction: column;
+            background: radial-gradient(ellipse at center, rgba(10,10,30,0.93), rgba(5,5,15,0.99));
+        }
+        #end-screen h2 {
+            font-size: clamp(2rem, 5vw, 3.5rem);
+            margin-bottom: 0.4em;
+            letter-spacing: 0.05em;
+        }
+        #end-screen .end-sub {
+            color: var(--text-dim);
+            font-size: 1.1rem;
+            margin-bottom: 2em;
+        }
+        #end-screen .btn { margin-top: 0.5em; }
+        .win-title { color: var(--accent); text-shadow: 0 0 40px rgba(255,170,0,0.5); }
+        .lose-title { color: var(--danger); text-shadow: 0 0 40px rgba(255,51,68,0.5); }
+
+        /* Pause Menu */
+        #pause-menu {
+            flex-direction: column;
+            background: radial-gradient(ellipse at center, rgba(10,10,30,0.85), rgba(5,5,15,0.97));
+        }
+        .pause-panel {
+            display: flex; flex-direction: column; align-items: center; gap: 1em;
+            padding: 2.5em 3em;
+            background: rgba(255,255,255,0.04);
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 16px;
+            backdrop-filter: blur(12px);
+        }
+        .pause-panel h2 {
+            color: var(--text);
+            font-size: 1.8rem;
+            letter-spacing: 0.08em;
+            margin-bottom: 0.4em;
+        }
+        .btn-secondary {
+            background: rgba(255,255,255,0.08);
+            color: var(--text);
+            border: 1px solid rgba(255,255,255,0.12);
+        }
+        .btn-secondary:hover {
+            background: rgba(255,255,255,0.15);
+            box-shadow: 0 0 20px rgba(255,255,255,0.1);
+        }
+        .pause-panel .btn { width: 220px; }
+
+        /* Mobile touch controls */
+        #touch-controls {
+            display: none;
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 20;
+            gap: 8px;
+        }
+        .touch-btn {
+            width: 56px; height: 56px;
+            border-radius: 12px;
+            border: 1px solid rgba(255,255,255,0.2);
+            background: rgba(255,255,255,0.06);
+            color: rgba(255,255,255,0.7);
+            font-size: 1.4rem;
+            display: flex; align-items: center; justify-content: center;
+            -webkit-tap-highlight-color: transparent;
+            touch-action: manipulation;
+        }
+        .touch-btn:active {
+            background: rgba(255,255,255,0.18);
+            border-color: rgba(255,255,255,0.4);
+        }
+
+        @media (pointer: coarse) {
+            #touch-controls { display: grid; grid-template-areas:
+                ". up ."
+                "left . right"
+                ". down ."; }
+            #touch-controls .btn-up { grid-area: up; }
+            #touch-controls .btn-left { grid-area: left; }
+            #touch-controls .btn-right { grid-area: right; }
+            #touch-controls .btn-down { grid-area: down; }
+            #minimap-wrap { width: 100px; height: 100px; }
+        }
+        @media (pointer: fine) {
+            #touch-controls { display: none; }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Menu Screen -->
+    <div id="menu-screen" class="overlay active">
+        <h1>🌀 无限3D迷宫</h1>
+        <p class="subtitle">每次都是全新的迷宫，你只有100秒</p>
+        <div class="controls-hint">
+            <span><kbd>W A S D</kbd> 移动</span>
+            <span>🖱️ 鼠标 视角</span>
+        </div>
+        <button id="btn-start" class="btn btn-primary">开 始 游 戏</button>
+    </div>
+
+    <!-- Game UI -->
+    <div id="game-ui" class="overlay">
+        <div id="timer">100</div>
+        <div id="hint-text">WASD 移动 · 鼠标 视角 · 找到金色出口！</div>
+        <div id="minimap-wrap" class="hidden">
+            <canvas id="minimap"></canvas>
+        </div>
+    </div>
+
+    <!-- End Screen -->
+    <div id="end-screen" class="overlay">
+        <h2 id="end-title"></h2>
+        <p class="end-sub" id="end-sub"></p>
+        <button id="btn-restart" class="btn btn-primary">再 来 一 局</button>
+    </div>
+
+    <!-- Pause Menu -->
+    <div id="pause-menu" class="overlay">
+        <div class="pause-panel">
+            <h2>⏸️ 游戏暂停</h2>
+            <button id="btn-resume" class="btn btn-primary">继续游戏</button>
+            <button id="btn-restart-pause" class="btn btn-secondary">重新开始</button>
+            <button id="btn-quit" class="btn btn-danger">离开游戏</button>
+        </div>
+    </div>
+
+    <!-- Mobile touch controls -->
+    <div id="touch-controls">
+        <button class="touch-btn btn-up">▲</button>
+        <button class="touch-btn btn-left">◀</button>
+        <button class="touch-btn btn-right">▶</button>
+        <button class="touch-btn btn-down">▼</button>
+    </div>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+
+        // ============================================================
+        // CONFIGURATION
+        // ============================================================
+        const MAZE_SIZE    = 15;         // N×N grid
+        const CELL_SIZE    = 4;          // world units per cell
+        const WALL_HEIGHT  = 3.5;
+        const WALL_THICK   = 0.3;
+        const HALF_THICK   = WALL_THICK / 2;
+        const PLAYER_RADIUS = 0.28;
+        const PLAYER_HEIGHT = 1.6;
+        const MOVE_SPEED   = 7.5;
+        const GAME_TIME    = 100;        // seconds
+
+        const COLS = MAZE_SIZE;
+        const ROWS = MAZE_SIZE;
+
+        // ============================================================
+        // MAZE GENERATOR (Iterative Recursive Backtracker)
+        // ============================================================
+        function generateMaze(rows, cols) {
+            // horizontalWalls[r][c]: wall BELOW row r-1 (or top boundary for r=0) at column c
+            // verticalWalls[r][c]: wall to the RIGHT of col c-1 (or left boundary for c=0) at row r
+            // true = wall exists (blocked)
+            const hWalls = Array.from({ length: rows + 1 }, () => Array(cols).fill(true));
+            const vWalls = Array.from({ length: rows }, () => Array(cols + 1).fill(true));
+            const visited = Array.from({ length: rows }, () => Array(cols).fill(false));
+
+            const stack = [];
+            let current = { r: 0, c: 0 };
+            visited[0][0] = true;
+            stack.push(current);
+
+            const dirs = [
+                { dr: -1, dc: 0, name: 'N' },
+                { dr: 1,  dc: 0, name: 'S' },
+                { dr: 0,  dc: 1, name: 'E' },
+                { dr: 0,  dc: -1, name: 'W' },
+            ];
+
+            while (stack.length > 0) {
+                const { r, c } = current;
+                const neighbors = [];
+
+                for (const d of dirs) {
+                    const nr = r + d.dr;
+                    const nc = c + d.dc;
+                    if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && !visited[nr][nc]) {
+                        neighbors.push({ r: nr, c: nc, dir: d.name });
+                    }
+                }
+
+                if (neighbors.length > 0) {
+                    const next = neighbors[Math.floor(Math.random() * neighbors.length)];
+                    // Remove wall between current and next
+                    switch (next.dir) {
+                        case 'N': hWalls[r][c] = false; break;       // current's north wall
+                        case 'S': hWalls[r + 1][c] = false; break;   // next's north wall = current's south
+                        case 'E': vWalls[r][c + 1] = false; break;
+                        case 'W': vWalls[r][c] = false; break;
+                    }
+                    visited[next.r][next.c] = true;
+                    stack.push(next);
+                    current = next;
+                } else {
+                    current = stack.pop();
+                }
+            }
+
+            // Entrance: remove north wall of cell (0,0)
+            hWalls[0][0] = false;
+            // Exit: remove south wall of last cell (rows-1, cols-1)
+            hWalls[rows][cols - 1] = false;
+
+            return { hWalls, vWalls };
+        }
+
+        // ============================================================
+        // GAME CLASS
+        // ============================================================
+        class MazeGame {
+            constructor() {
+                // State
+                this.state = 'MENU'; // MENU | PLAYING | WON | LOST
+                this.hWalls = null;
+                this.vWalls = null;
+                this.visitedCells = null;
+                this.gameStartTime = 0;
+                this.paused = false;
+                this.pauseAccum = 0;
+                this.pauseStart = 0;
+                this.lastTimestamp = 0;
+
+                // Input
+                this.keys = {};
+                this.touchMove = { x: 0, z: 0 };
+                this.isMobile = false;
+
+                // Audio
+                this.audioCtx = null;
+                this.bgmAudio = null;
+                this.bgmPlaying = false;
+                this.footstepBufL = null;
+                this.footstepBufR = null;
+                this._footstepSide = false; // false=L, true=R — alternates
+                this.lastFootstepTime = 0;
+                this.footstepCooldown = 380; // ms between footsteps
+
+                // DOM
+                this.menuScreen  = document.getElementById('menu-screen');
+                this.gameUI      = document.getElementById('game-ui');
+                this.pauseMenu   = document.getElementById('pause-menu');
+                this.endScreen   = document.getElementById('end-screen');
+                this.timerEl     = document.getElementById('timer');
+                this.hintEl      = document.getElementById('hint-text');
+                this.endTitleEl  = document.getElementById('end-title');
+                this.endSubEl    = document.getElementById('end-sub');
+                this.minimapWrap = document.getElementById('minimap-wrap');
+                this.minimapCanvas = document.getElementById('minimap');
+                this.minimapCtx   = this.minimapCanvas.getContext('2d');
+                this.minimapDrawn = false;
+                this.minimapBg = null;
+
+                // Three.js
+                this.renderer = null;
+                this.scene = null;
+                this.camera = null;
+                this.controls = null;
+
+                // Scene objects
+                this.wallMesh = null;
+                this.wallVMesh = null;
+                this.skyDome = null;
+                this.exitGlow = null;
+                this.exitParticles = null;
+                this.entrancePortal = null;
+                this.exitPortal = null;
+
+                this.init();
+            }
+
+            // ------------------------------------------
+            // INITIALIZATION
+            // ------------------------------------------
+            init() {
+                this.detectMobile();
+                this.setupRenderer();
+                this.setupScene();
+                this.setupLighting();
+                this.setupFloor();
+                this.setupEntrancePortal();
+                this.setupExitPortal();
+
+                // First-person controls (PointerLock)
+                this.controls = new PointerLockControls(this.camera, this.renderer.domElement);
+
+                this.setupSkybox();
+                this.initAudio();
+                this.setupEventListeners();
+                this.showMenu();
+                this.resize();
+                this.animate();
+            }
+
+            detectMobile() {
+                this.isMobile = window.matchMedia('(pointer: coarse)').matches;
+            }
+
+            setupRenderer() {
+                this.renderer = new THREE.WebGLRenderer({ antialias: true });
+                this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+                this.renderer.toneMapping = THREE.LinearToneMapping;
+                this.renderer.toneMappingExposure = 1.5;
+                document.body.appendChild(this.renderer.domElement);
+
+                this.camera = new THREE.PerspectiveCamera(
+                    75, window.innerWidth / window.innerHeight, 0.1, 80
+                );
+                this.camera.position.set(CELL_SIZE * 0.5, PLAYER_HEIGHT, CELL_SIZE * 1.5);
+            }
+
+            setupScene() {
+                this.scene = new THREE.Scene();
+                // Near-white hazy fog for depth-based wall fading
+                // Nearby walls (~10u) stay crisp white; distant walls (~50u) fade into haze
+                this.scene.background = new THREE.Color(0xb4b0ac);
+                this.scene.fog = new THREE.Fog(0xb4b0ac, 12, 50);
+            }
+
+            setupLighting() {
+                // Ambient — neutral-warm base for near-white walls
+                const ambient = new THREE.AmbientLight(0xdcd8d2, 1.3);
+                this.scene.add(ambient);
+
+                // Hemisphere — sky/ground with warm ground bounce
+                const hemi = new THREE.HemisphereLight(0xe4e0dc, 0x7a6a5a, 0.4);
+                this.scene.add(hemi);
+
+                // Sun — directional light shining down
+                const sun = new THREE.DirectionalLight(0xfffff0, 1.2);
+                sun.position.set(COLS * CELL_SIZE * 0.5, 20, ROWS * CELL_SIZE * 0.3);
+                this.scene.add(sun);
+
+                // Exit point light (golden glow — atmosphere only)
+                const exitLight = new THREE.PointLight(0xff8800, 4, 10, 2);
+                exitLight.position.set(
+                    (COLS - 0.5) * CELL_SIZE, WALL_HEIGHT * 0.6, (ROWS + 0.3) * CELL_SIZE
+                );
+                this.scene.add(exitLight);
+            }
+
+            setupFloor() {
+                const w = COLS * CELL_SIZE;
+                const d = ROWS * CELL_SIZE;
+                const geo = new THREE.PlaneGeometry(w, d);
+                const mat = new THREE.MeshStandardMaterial({
+                    color: 0x2a2a38,
+                    roughness: 0.85,
+                    metalness: 0.05,
+                });
+                const floor = new THREE.Mesh(geo, mat);
+                floor.rotation.x = -Math.PI / 2;
+                floor.position.set(w / 2, 0, d / 2);
+                floor.receiveShadow = true;
+                this.scene.add(floor);
+
+                // Grid lines on floor for cell visualization
+                const gridGroup = new THREE.Group();
+                const lineMat = new THREE.LineBasicMaterial({
+                    color: 0x3a3a4a,
+                    transparent: true,
+                    opacity: 0.5,
+                });
+
+                for (let r = 0; r <= ROWS; r++) {
+                    const pts = [
+                        new THREE.Vector3(0, 0.005, r * CELL_SIZE),
+                        new THREE.Vector3(w, 0.005, r * CELL_SIZE),
+                    ];
+                    const g = new THREE.BufferGeometry().setFromPoints(pts);
+                    gridGroup.add(new THREE.Line(g, lineMat));
+                }
+                for (let c = 0; c <= COLS; c++) {
+                    const pts = [
+                        new THREE.Vector3(c * CELL_SIZE, 0.005, 0),
+                        new THREE.Vector3(c * CELL_SIZE, 0.005, d),
+                    ];
+                    const g = new THREE.BufferGeometry().setFromPoints(pts);
+                    gridGroup.add(new THREE.Line(g, lineMat));
+                }
+                this.scene.add(gridGroup);
+            }
+
+            setupSkybox() {
+                // Large inverted sphere — procedural sky + sun
+                const skyGeo = new THREE.SphereGeometry(55, 48, 32);
+                const skyMat = new THREE.ShaderMaterial({
+                    side: THREE.BackSide,
+                    depthWrite: false,
+                    fog: false,
+                    uniforms: {
+                        sunDirection: { value: new THREE.Vector3(0.5, 0.7, 0.3).normalize() },
+                    },
+                    vertexShader: /* glsl */ `
+                        varying vec3 vWorldPos;
+                        void main() {
+                            vec4 wp = modelMatrix * vec4(position, 1.0);
+                            vWorldPos = wp.xyz;
+                            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                        }
+                    `,
+                    fragmentShader: /* glsl */ `
+                        varying vec3 vWorldPos;
+                        uniform vec3 sunDirection;
+                        void main() {
+                            vec3 dir = normalize(vWorldPos);
+                            float h = dir.y;
+
+                            // Sky gradient
+                            vec3 zenith  = vec3(0.22, 0.52, 0.88);
+                            vec3 horizon = vec3(0.62, 0.78, 0.95);
+                            vec3 sky = mix(zenith, horizon, smoothstep(-0.1, 0.4, h));
+
+                            // Sun
+                            float sunDot = dot(dir, sunDirection);
+                            float sunDisc = smoothstep(0.9992, 0.9998, sunDot);
+                            float sunGlow = smoothstep(0.97, 0.9992, sunDot) * 0.45;
+                            float sunHalo = smoothstep(0.94, 0.97, sunDot) * 0.15;
+
+                            vec3 sunCol  = vec3(1.0, 0.95, 0.75);
+                            vec3 glowCol = vec3(1.0, 0.75, 0.35);
+
+                            sky = mix(sky, glowCol, sunHalo);
+                            sky = mix(sky, glowCol, sunGlow);
+                            sky = mix(sky, sunCol,  sunDisc);
+
+                            // Brighten near sun
+                            sky += sunDisc * 0.6;
+
+                            gl_FragColor = vec4(sky, 1.0);
+                        }
+                    `,
+                });
+
+                this.skyDome = new THREE.Mesh(skyGeo, skyMat);
+                this.skyDome.renderOrder = -1;
+                this.scene.add(this.skyDome);
+            }
+
+            setupCeiling() {
+                // Removed — sky dome is visible above walls
+            }
+
+            // ------------------------------------------
+            // PORTAL SYSTEM
+            // Creates a portal group with: glowing ring, vortex disc, particle sparks
+            // ------------------------------------------
+            createPortalGroup(color1, color2, position, size, ringThickness) {
+                const group = new THREE.Group();
+                group.position.copy(position);
+
+                // --- 1. Outer glowing ring (Torus) ---
+                const ringGeo = new THREE.TorusGeometry(size, ringThickness, 32, 80);
+                const ringMat = new THREE.MeshStandardMaterial({
+                    color: color1,
+                    emissive: color1,
+                    emissiveIntensity: 3.5,
+                    roughness: 0.25,
+                    metalness: 0.4,
+                });
+                const ring = new THREE.Mesh(ringGeo, ringMat);
+                ring.name = 'portalRing';
+                group.add(ring);
+
+                // --- 2. Event horizon disc (Circle + custom shader) ---
+                const discGeo = new THREE.CircleGeometry(size * 0.88, 64);
+                const discMat = new THREE.ShaderMaterial({
+                    uniforms: {
+                        uTime: { value: 0 },
+                        uColor1: { value: new THREE.Color(color1) },
+                        uColor2: { value: new THREE.Color(color2) },
+                    },
+                    vertexShader: /* glsl */ `
+                        varying vec2 vUv;
+                        void main() {
+                            vUv = uv;
+                            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                        }
+                    `,
+                    fragmentShader: /* glsl */ `
+                        varying vec2 vUv;
+                        uniform float uTime;
+                        uniform vec3 uColor1;
+                        uniform vec3 uColor2;
+                        void main() {
+                            vec2 centered = vUv - 0.5;
+                            float dist = length(centered);
+                            float angle = atan(centered.y, centered.x);
+
+                            // Swirling vortex pattern
+                            float swirl = sin(angle * 7.0 - dist * 14.0 + uTime * 3.5);
+                            float pattern = swirl * 0.5 + 0.5;
+
+                            // Concentric wave rings
+                            float wave = sin(dist * 16.0 - uTime * 4.0) * 0.5 + 0.5;
+
+                            // Combine patterns
+                            float mixFactor = pattern * 0.6 + wave * 0.4;
+
+                            vec3 color = mix(uColor1, uColor2, mixFactor);
+
+                            // Edge glow
+                            float edgeGlow = exp(-dist * 8.0) * 0.5;
+                            color += uColor1 * edgeGlow;
+
+                            // Disc fade: solid center, fade at edges
+                            float alpha = smoothstep(0.48, 0.35, dist) * 0.85;
+                            // Also fade near very center for depth illusion
+                            alpha *= smoothstep(0.0, 0.08, dist);
+
+                            // Pulsing overall opacity
+                            alpha *= 0.8 + sin(uTime * 1.8) * 0.2;
+
+                            gl_FragColor = vec4(color, alpha);
+                        }
+                    `,
+                    transparent: true,
+                    depthWrite: false,
+                    side: THREE.DoubleSide,
+                    blending: THREE.AdditiveBlending,
+                });
+                const disc = new THREE.Mesh(discGeo, discMat);
+                disc.name = 'portalDisc';
+                group.add(disc);
+
+                // Store shader material reference for animation updates
+                group.userData = { discMat };
+
+                // --- 3. Particle sparks swirling around ring ---
+                const particleCount = 120;
+                const particleGeo = new THREE.BufferGeometry();
+                const positions = new Float32Array(particleCount * 3);
+                const sizes = new Float32Array(particleCount);
+                const angles = new Float32Array(particleCount); // stored for animation
+
+                for (let i = 0; i < particleCount; i++) {
+                    const angle = (i / particleCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
+                    const rad = size * (0.9 + Math.random() * 0.25);
+                    const elevation = (Math.random() - 0.5) * ringThickness * 8;
+                    positions[i * 3]     = Math.cos(angle) * rad;
+                    positions[i * 3 + 1] = elevation;
+                    positions[i * 3 + 2] = Math.sin(angle) * rad;
+                    sizes[i] = 0.02 + Math.random() * 0.05;
+                    angles[i] = angle;
+                }
+                particleGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+                particleGeo.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
+
+                const particleMat = new THREE.PointsMaterial({
+                    color: color1,
+                    size: 0.06,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false,
+                    transparent: true,
+                    opacity: 0.7,
+                });
+                const particles = new THREE.Points(particleGeo, particleMat);
+                particles.name = 'portalParticles';
+                group.add(particles);
+
+                // Store particle data for animation
+                group.userData.particles = {
+                    mesh: particles,
+                    basePositions: new Float32Array(positions),
+                    angles: angles,
+                    size: size,
+                    count: particleCount,
+                };
+
+                // --- 4. Secondary outer particle ring (larger, sparser) ---
+                const outerCount = 60;
+                const outerGeo = new THREE.BufferGeometry();
+                const outerPositions = new Float32Array(outerCount * 3);
+                const outerAngles = new Float32Array(outerCount);
+                for (let i = 0; i < outerCount; i++) {
+                    const angle = (i / outerCount) * Math.PI * 2;
+                    const rad = size * 1.25 + Math.random() * 0.15;
+                    const elevation = (Math.random() - 0.5) * ringThickness * 6;
+                    outerPositions[i * 3]     = Math.cos(angle) * rad;
+                    outerPositions[i * 3 + 1] = elevation;
+                    outerPositions[i * 3 + 2] = Math.sin(angle) * rad;
+                    outerAngles[i] = angle;
+                }
+                outerGeo.setAttribute('position', new THREE.BufferAttribute(outerPositions, 3));
+                const outerMat = new THREE.PointsMaterial({
+                    color: color2,
+                    size: 0.03,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false,
+                    transparent: true,
+                    opacity: 0.5,
+                });
+                const outerParticles = new THREE.Points(outerGeo, outerMat);
+                outerParticles.name = 'portalOuterParticles';
+                group.add(outerParticles);
+
+                group.userData.outerParticles = {
+                    mesh: outerParticles,
+                    basePositions: new Float32Array(outerPositions),
+                    angles: outerAngles,
+                    size: size,
+                    count: outerCount,
+                };
+
+                this.scene.add(group);
+                return group;
+            }
+
+            animatePortal(group, time) {
+                if (!group || !group.userData) return;
+
+                const ud = group.userData;
+
+                // Animate ring rotation
+                const ring = group.getObjectByName('portalRing');
+                if (ring) {
+                    ring.rotation.z += 0.008;
+                }
+
+                // Update disc shader time
+                if (ud.discMat) {
+                    ud.discMat.uniforms.uTime.value = time * 0.001;
+                }
+
+                // Animate inner particles: orbit + slight random drift
+                if (ud.particles) {
+                    const p = ud.particles;
+                    const posArr = p.mesh.geometry.attributes.position.array;
+                    const speed = 0.6;
+                    for (let i = 0; i < p.count; i++) {
+                        p.angles[i] += speed * 0.012 * (0.7 + (i % 3) * 0.2);
+                        const a = p.angles[i];
+                        const rad = p.size * (0.88 + Math.sin(i * 0.7 + time * 0.002) * 0.12);
+                        posArr[i * 3]     = Math.cos(a) * rad;
+                        posArr[i * 3 + 2] = Math.sin(a) * rad;
+                        // subtle vertical bob
+                        posArr[i * 3 + 1] = p.basePositions[i * 3 + 1] + Math.sin(time * 0.004 + i) * 0.12;
+                    }
+                    p.mesh.geometry.attributes.position.needsUpdate = true;
+                }
+
+                // Animate outer particles (opposite direction)
+                if (ud.outerParticles) {
+                    const op = ud.outerParticles;
+                    const posArr = op.mesh.geometry.attributes.position.array;
+                    const speed = 0.4;
+                    for (let i = 0; i < op.count; i++) {
+                        op.angles[i] -= speed * 0.01 * (0.8 + (i % 3) * 0.15);
+                        const a = op.angles[i];
+                        const rad = op.size * (1.2 + Math.sin(i * 0.9 + time * 0.0015) * 0.15);
+                        posArr[i * 3]     = Math.cos(a) * rad;
+                        posArr[i * 3 + 2] = Math.sin(a) * rad;
+                        posArr[i * 3 + 1] = op.basePositions[i * 3 + 1] + Math.cos(time * 0.003 + i) * 0.18;
+                    }
+                    op.mesh.geometry.attributes.position.needsUpdate = true;
+                }
+
+                // Subtle group bob
+                group.position.y = group.userData.baseY + Math.sin(time * 0.002) * 0.15;
+            }
+
+            setupEntrancePortal() {
+                const portalSize = 1.6;
+                const ringThickness = 0.18;
+                const color1 = 0x22aaff; // bright cyan-blue
+                const color2 = 0x0044cc; // deep blue
+
+                // Position: just north of the maze entrance (cell 0,0 north wall)
+                const pos = new THREE.Vector3(
+                    CELL_SIZE * 0.5,
+                    1.5,
+                    -0.2
+                );
+
+                this.entrancePortal = this.createPortalGroup(color1, color2, pos, portalSize, ringThickness);
+                this.entrancePortal.userData.baseY = pos.y;
+            }
+
+            setupExitPortal() {
+                const portalSize = 1.8;
+                const ringThickness = 0.2;
+                const color1 = 0xffaa00; // gold
+                const color2 = 0xff4400; // deep orange
+
+                // Position: just south of the maze exit (last cell south wall)
+                const pos = new THREE.Vector3(
+                    (COLS - 0.5) * CELL_SIZE,
+                    1.6,
+                    ROWS * CELL_SIZE + 0.2
+                );
+
+                this.exitPortal = this.createPortalGroup(color1, color2, pos, portalSize, ringThickness);
+                this.exitPortal.userData.baseY = pos.y;
+
+                // Keep the original golden beacon sphere as a central marker inside the portal
+                const geo = new THREE.SphereGeometry(0.4, 32, 32);
+                const mat = new THREE.MeshStandardMaterial({
+                    color: 0xffaa00,
+                    emissive: 0xff6600,
+                    emissiveIntensity: 3,
+                    roughness: 0.1,
+                    metalness: 0.3,
+                });
+                const sphere = new THREE.Mesh(geo, mat);
+                sphere.position.copy(pos);
+                sphere.castShadow = true;
+                this.scene.add(sphere);
+                this.exitGlow = sphere;
+
+                // Floating particle trail behind the exit portal
+                const trailCount = 80;
+                const trailGeo = new THREE.BufferGeometry();
+                const trailPositions = new Float32Array(trailCount * 3);
+                for (let i = 0; i < trailCount; i++) {
+                    const angle = (i / trailCount) * Math.PI * 2;
+                    const rad = 0.5 + Math.random() * 0.5;
+                    trailPositions[i * 3]     = Math.cos(angle) * rad;
+                    trailPositions[i * 3 + 1] = Math.random() * 2.0;
+                    trailPositions[i * 3 + 2] = Math.sin(angle) * rad;
+                }
+                trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPositions, 3));
+                const trailMat = new THREE.PointsMaterial({
+                    color: 0xffcc00,
+                    size: 0.07,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false,
+                    transparent: true,
+                    opacity: 0.7,
+                });
+                const trailParticles = new THREE.Points(trailGeo, trailMat);
+                trailParticles.position.copy(pos);
+                trailParticles.name = 'exitTrail';
+                this.scene.add(trailParticles);
+                this.exitParticles = trailParticles;
+            }
+
+            // ------------------------------------------
+            // BUILD MAZE 3D (InstancedMesh)
+            // ------------------------------------------
+            buildMaze3D() {
+                // Remove old walls
+                if (this.wallMesh) {
+                    this.scene.remove(this.wallMesh);
+                    this.wallMesh.geometry.dispose();
+                    this.wallMesh.material.dispose();
+                    this.wallMesh = null;
+                }
+                if (this.wallVMesh) {
+                    this.scene.remove(this.wallVMesh);
+                    this.wallVMesh.geometry.dispose();
+                    this.wallVMesh.material.dispose();
+                    this.wallVMesh = null;
+                }
+
+                // Count walls
+                let count = 0;
+                for (let r = 0; r <= ROWS; r++)
+                    for (let c = 0; c < COLS; c++)
+                        if (this.hWalls[r][c]) count++;
+                for (let r = 0; r < ROWS; r++)
+                    for (let c = 0; c <= COLS; c++)
+                        if (this.vWalls[r][c]) count++;
+
+                if (count === 0) return;
+
+                const unitGeo = new THREE.BoxGeometry(1, 1, 1);
+                // Cool white for horizontal walls (N/S-facing) — subtle blue-gray undertone
+                const wallMatH = new THREE.MeshStandardMaterial({
+                    color: 0xc4c8d4,
+                    roughness: 0.65,
+                    metalness: 0.03,
+                });
+                const mesh = new THREE.InstancedMesh(unitGeo, wallMatH, count);
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+
+                const dummy = new THREE.Object3D();
+                let idx = 0;
+
+                // Horizontal walls (span along X)
+                for (let r = 0; r <= ROWS; r++) {
+                    for (let c = 0; c < COLS; c++) {
+                        if (!this.hWalls[r][c]) continue;
+                        dummy.position.set(
+                            (c + 0.5) * CELL_SIZE,
+                            WALL_HEIGHT / 2,
+                            r * CELL_SIZE
+                        );
+                        dummy.scale.set(CELL_SIZE + WALL_THICK, WALL_HEIGHT, WALL_THICK);
+                        dummy.updateMatrix();
+                        mesh.setMatrixAt(idx++, dummy.matrix);
+                    }
+                }
+                mesh.count = idx;
+                mesh.instanceMatrix.needsUpdate = true;
+
+                // Vertical walls (span along Z) — reuse unit geometry, scale for size
+                const wallMatV = new THREE.MeshStandardMaterial({
+                    color: 0xd0c8ba,
+                    roughness: 0.65,
+                    metalness: 0.03,
+                });
+                const vMesh = new THREE.InstancedMesh(unitGeo, wallMatV, count - idx + COLS);
+                vMesh.castShadow = true;
+                vMesh.receiveShadow = true;
+
+                let vIdx = 0;
+                const vDummy = new THREE.Object3D();
+                for (let r = 0; r < ROWS; r++) {
+                    for (let c = 0; c <= COLS; c++) {
+                        if (!this.vWalls[r][c]) continue;
+                        vDummy.position.set(
+                            c * CELL_SIZE,
+                            WALL_HEIGHT / 2,
+                            (r + 0.5) * CELL_SIZE
+                        );
+                        vDummy.scale.set(WALL_THICK, WALL_HEIGHT, CELL_SIZE + WALL_THICK);
+                        vDummy.updateMatrix();
+                        vMesh.setMatrixAt(vIdx++, vDummy.matrix);
+                    }
+                }
+                vMesh.count = vIdx;
+                vMesh.instanceMatrix.needsUpdate = true;
+
+                this.scene.add(mesh);
+                this.scene.add(vMesh);
+                this.wallMesh = mesh;
+                this.wallVMesh = vMesh;
+            }
+
+            // ------------------------------------------
+            // EVENT LISTENERS
+            // ------------------------------------------
+            setupEventListeners() {
+                // Keyboard
+                window.addEventListener('keydown', (e) => {
+                    // Space: never trigger UI buttons during gameplay
+                    if (this.state === 'PLAYING' && (e.key === ' ' || e.key === 'Spacebar')) {
+                        e.preventDefault();
+                    }
+                    this.keys[e.key.toLowerCase()] = true;
+                    if (e.key === ' ' || e.key === 'Spacebar') this.keys[' '] = true;
+                });
+                window.addEventListener('keyup', (e) => {
+                    this.keys[e.key.toLowerCase()] = false;
+                    if (e.key === ' ' || e.key === 'Spacebar') this.keys[' '] = false;
+                });
+
+                // Pointer lock change
+                document.addEventListener('pointerlockchange', () => {
+                    if (document.pointerLockElement === this.renderer.domElement) {
+                        // Pointer locked — resume game
+                        if (this.state === 'PLAYING' && this.paused) {
+                            this.pauseAccum += performance.now() - this.pauseStart;
+                            this.paused = false;
+                        }
+                        this.pauseMenu.classList.remove('active');
+                        this.unmuteBGM();
+                    } else {
+                        // Pointer lost — show pause menu during active gameplay
+                        if (this.state === 'PLAYING' && !this.paused) {
+                            this.paused = true;
+                            this.pauseStart = performance.now();
+                        }
+                        if (this.state === 'PLAYING') {
+                            this.pauseMenu.classList.add('active');
+                        }
+                        this.muteBGM();
+                    }
+                });
+
+                // Click-to-re-lock: only when pause menu is NOT visible
+                this.renderer.domElement.addEventListener('click', () => {
+                    if (this.state === 'PLAYING' &&
+                        !document.pointerLockElement &&
+                        !this.pauseMenu.classList.contains('active')) {
+                        this.renderer.domElement.requestPointerLock();
+                    }
+                });
+
+                // Resize
+                window.addEventListener('resize', () => this.resize());
+
+                // Visibility change (tab switch)
+                document.addEventListener('visibilitychange', () => {
+                    if (document.hidden && this.state === 'PLAYING' && !this.paused) {
+                        this.paused = true;
+                        this.pauseStart = performance.now();
+                        this.muteBGM();
+                    } else if (!document.hidden && this.state === 'PLAYING' && this.paused) {
+                        // If pointer lock survived tab switch, resume immediately
+                        if (document.pointerLockElement === this.renderer.domElement) {
+                            this.pauseAccum += performance.now() - this.pauseStart;
+                            this.paused = false;
+                            this.unmuteBGM();
+                        }
+                        // Otherwise user must click-to-re-lock
+                    }
+                });
+
+                // Buttons
+                document.getElementById('btn-start').addEventListener('click', () => { this.playUIClick(); this.startGame(); });
+                document.getElementById('btn-restart').addEventListener('click', () => { this.playUIClick(); this.startGame(); });
+
+                // Pause menu buttons
+                document.getElementById('btn-resume').addEventListener('click', () => {
+                    this.playUIClick();
+                    this.pauseMenu.classList.remove('active');
+                    this.renderer.domElement.requestPointerLock();
+                });
+                document.getElementById('btn-restart-pause').addEventListener('click', () => {
+                    this.playUIClick();
+                    this.pauseMenu.classList.remove('active');
+                    this.startGame();
+                });
+                document.getElementById('btn-quit').addEventListener('click', () => {
+                    this.playUIClick();
+                    this.pauseMenu.classList.remove('active');
+                    this.showMenu();
+                });
+
+                // Touch controls
+                if (this.isMobile) {
+                    this.setupTouchControls();
+                }
+            }
+
+            setupTouchControls() {
+                const btns = document.querySelectorAll('.touch-btn');
+                btns.forEach(btn => {
+                    btn.addEventListener('pointerdown', (e) => {
+                        e.preventDefault();
+                        if (btn.classList.contains('btn-up'))    this.touchMove.z = -1;
+                        if (btn.classList.contains('btn-down'))  this.touchMove.z = 1;
+                        if (btn.classList.contains('btn-left'))  this.touchMove.x = -1;
+                        if (btn.classList.contains('btn-right')) this.touchMove.x = 1;
+                    });
+                    btn.addEventListener('pointerup', (e) => {
+                        e.preventDefault();
+                        if (btn.classList.contains('btn-up') || btn.classList.contains('btn-down'))
+                            this.touchMove.z = 0;
+                        if (btn.classList.contains('btn-left') || btn.classList.contains('btn-right'))
+                            this.touchMove.x = 0;
+                    });
+                    btn.addEventListener('pointerleave', () => {
+                        this.touchMove.x = 0;
+                        this.touchMove.z = 0;
+                    });
+                });
+
+                // Touch drag for camera rotation
+                let lastTouchX = 0, lastTouchY = 0;
+                this.renderer.domElement.addEventListener('touchstart', (e) => {
+                    if (e.target !== this.renderer.domElement) return;
+                    const t = e.touches[0];
+                    lastTouchX = t.clientX;
+                    lastTouchY = t.clientY;
+                }, { passive: true });
+                this.renderer.domElement.addEventListener('touchmove', (e) => {
+                    if (e.target !== this.renderer.domElement) return;
+                    const t = e.touches[0];
+                    const dx = t.clientX - lastTouchX;
+                    const dy = t.clientY - lastTouchY;
+                    if (this.camera) {
+                        this.camera.rotation.y -= dx * 0.005;
+                        this.camera.rotation.x -= dy * 0.005;
+                        this.camera.rotation.x = Math.max(
+                            -Math.PI / 2.5,
+                            Math.min(Math.PI / 2.5, this.camera.rotation.x)
+                        );
+                    }
+                    lastTouchX = t.clientX;
+                    lastTouchY = t.clientY;
+                }, { passive: true });
+            }
+
+            resize() {
+                const w = window.innerWidth;
+                const h = window.innerHeight;
+                this.renderer.setSize(w, h);
+                this.camera.aspect = w / h;
+                this.camera.updateProjectionMatrix();
+
+                // Resize minimap
+                const size = this.isMobile ? 100 : 150;
+                this.minimapCanvas.width = size * 2;
+                this.minimapCanvas.height = size * 2;
+                this.minimapWrap.style.width = size + 'px';
+                this.minimapWrap.style.height = size + 'px';
+                this.minimapDrawn = false;
+            }
+
+            // ------------------------------------------
+            // AUDIO SYSTEM
+            // BGM: "Midnight Mist" by Eric Matyas (soundimage.org) — CC-BY, used with attribution
+            // Footsteps: CC0 from BigSoundBank
+            // SFX: procedurally generated
+            // ------------------------------------------
+            initAudio() {
+                this.audioCtx = null;
+                this.lastFootstepTime = 0;
+
+                // BGM via HTML5 Audio for reliable looping playback
+                this.bgmAudio = new Audio('audio/bgm.ogg');
+                this.bgmAudio.loop = true;
+                this.bgmAudio.volume = 0.55;
+                this.bgmAudio.preload = 'auto';
+                this.bgmPlaying = false;
+            }
+
+            ensureAudioContext() {
+                if (!this.audioCtx) {
+                    this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                    this._loadFootsteps();
+                }
+                if (this.audioCtx.state === 'suspended') {
+                    this.audioCtx.resume();
+                }
+                return this.audioCtx;
+            }
+
+            async _loadFootsteps() {
+                try {
+                    const [bufL, bufR] = await Promise.all([
+                        fetch('audio/Footstep_Tile_Left.mp3').then(r => r.arrayBuffer()),
+                        fetch('audio/Footstep_Tile_Right.mp3').then(r => r.arrayBuffer()),
+                    ]);
+                    this.footstepBufL = await this.audioCtx.decodeAudioData(bufL);
+                    this.footstepBufR = await this.audioCtx.decodeAudioData(bufR);
+                } catch (e) {
+                    console.warn('Failed to load footstep audio:', e);
+                }
+            }
+
+            startBGM() {
+                if (!this.bgmAudio) return;
+                this.bgmAudio.currentTime = 0;
+                this.bgmAudio.volume = 0.55;
+                this.bgmAudio.play().catch(() => {});
+                this.bgmPlaying = true;
+            }
+
+            stopBGM() {
+                if (!this.bgmAudio) return;
+                this.bgmAudio.pause();
+                this.bgmAudio.currentTime = 0;
+                this.bgmPlaying = false;
+            }
+
+            muteBGM() {
+                if (!this.bgmAudio) return;
+                this.bgmAudio.volume = 0;
+            }
+
+            unmuteBGM() {
+                if (!this.bgmAudio) return;
+                this.bgmAudio.volume = 0.55;
+            }
+
+            updateBGMIntensity() {
+                if (!this.bgmAudio || !this.bgmPlaying) return;
+
+                const elapsed = (performance.now() - this.gameStartTime - this.pauseAccum) / 1000;
+                const remaining = Math.max(0, GAME_TIME - elapsed);
+
+                if (remaining <= 10) {
+                    this.bgmAudio.volume = 0.8;
+                    this.bgmAudio.playbackRate = 1.15;
+                } else if (remaining <= 30) {
+                    const intensity = (30 - remaining) / 20;
+                    this.bgmAudio.volume = 0.55 + intensity * 0.25;
+                    this.bgmAudio.playbackRate = 1.0 + intensity * 0.15;
+                } else {
+                    this.bgmAudio.volume = 0.55;
+                    this.bgmAudio.playbackRate = 1.0;
+                }
+            }
+
+            // === Sound Effects (procedural) ===
+
+            playUIClick() {
+                const ctx = this.ensureAudioContext();
+                const now = ctx.currentTime;
+
+                // Short noise burst with fast decay — crisp click
+                const bufSize = Math.floor(ctx.sampleRate * 0.04);
+                const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+                const d = buf.getChannelData(0);
+                for (let i = 0; i < bufSize; i++) {
+                    d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufSize * 0.15));
+                }
+
+                const src = ctx.createBufferSource();
+                src.buffer = buf;
+
+                const filter = ctx.createBiquadFilter();
+                filter.type = 'highpass';
+                filter.frequency.setValueAtTime(1200, now);
+
+                const gain = ctx.createGain();
+                gain.gain.setValueAtTime(0.35, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+
+                src.connect(filter);
+                filter.connect(gain);
+                gain.connect(ctx.destination);
+                src.start(now);
+                src.stop(now + 0.05);
+            }
+
+            playVictory() {
+                const ctx = this.ensureAudioContext();
+                const now = ctx.currentTime;
+
+                // Ascending major arpeggio: C4 → E4 → G4 → C5
+                const notes = [261.63, 329.63, 392.00, 523.25];
+                const noteLen = 0.18;
+
+                notes.forEach((freq, i) => {
+                    const osc = ctx.createOscillator();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(freq, now + i * noteLen);
+
+                    const gain = ctx.createGain();
+                    gain.gain.setValueAtTime(0, now + i * noteLen);
+                    gain.gain.linearRampToValueAtTime(0.22, now + i * noteLen + 0.02);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + i * noteLen + noteLen);
+
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start(now + i * noteLen);
+                    osc.stop(now + i * noteLen + noteLen + 0.05);
+                });
+
+                // Final bright sparkle
+                const sparkleOsc = ctx.createOscillator();
+                sparkleOsc.type = 'sine';
+                sparkleOsc.frequency.setValueAtTime(1046.5, now + notes.length * noteLen);
+                const sparkleGain = ctx.createGain();
+                sparkleGain.gain.setValueAtTime(0, now + notes.length * noteLen);
+                sparkleGain.gain.linearRampToValueAtTime(0.15, now + notes.length * noteLen + 0.03);
+                sparkleGain.gain.exponentialRampToValueAtTime(0.001, now + notes.length * noteLen + 0.5);
+                sparkleOsc.connect(sparkleGain);
+                sparkleGain.connect(ctx.destination);
+                sparkleOsc.start(now + notes.length * noteLen);
+                sparkleOsc.stop(now + notes.length * noteLen + 0.55);
+            }
+
+            playDefeat() {
+                const ctx = this.ensureAudioContext();
+                const now = ctx.currentTime;
+
+                // Descending minor pattern: G4 → Eb4 → C4 → G3
+                const notes = [392.00, 311.13, 261.63, 196.00];
+                const noteLen = 0.22;
+
+                notes.forEach((freq, i) => {
+                    const osc = ctx.createOscillator();
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(freq, now + i * noteLen);
+
+                    const filter = ctx.createBiquadFilter();
+                    filter.type = 'lowpass';
+                    filter.frequency.setValueAtTime(800 - i * 200, now + i * noteLen);
+
+                    const gain = ctx.createGain();
+                    gain.gain.setValueAtTime(0, now + i * noteLen);
+                    gain.gain.linearRampToValueAtTime(0.18, now + i * noteLen + 0.03);
+                    gain.gain.linearRampToValueAtTime(0.08, now + i * noteLen + noteLen * 0.6);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + i * noteLen + noteLen);
+
+                    osc.connect(filter);
+                    filter.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start(now + i * noteLen);
+                    osc.stop(now + i * noteLen + noteLen + 0.05);
+                });
+
+                // Low thud at the end
+                const thudOsc = ctx.createOscillator();
+                thudOsc.type = 'sine';
+                thudOsc.frequency.setValueAtTime(60, now + notes.length * noteLen);
+                thudOsc.frequency.exponentialRampToValueAtTime(25, now + notes.length * noteLen + 0.4);
+                const thudGain = ctx.createGain();
+                thudGain.gain.setValueAtTime(0, now + notes.length * noteLen);
+                thudGain.gain.linearRampToValueAtTime(0.5, now + notes.length * noteLen + 0.05);
+                thudGain.gain.exponentialRampToValueAtTime(0.001, now + notes.length * noteLen + 0.5);
+                thudOsc.connect(thudGain);
+                thudGain.connect(ctx.destination);
+                thudOsc.start(now + notes.length * noteLen);
+                thudOsc.stop(now + notes.length * noteLen + 0.55);
+            }
+
+            playFootstep() {
+                const now = performance.now();
+                if (now - this.lastFootstepTime < this.footstepCooldown) return;
+                this.lastFootstepTime = now;
+
+                // Alternate left/right footstep
+                this._footstepSide = !this._footstepSide;
+                const buf = this._footstepSide ? this.footstepBufR : this.footstepBufL;
+                if (!buf) return;
+
+                const ctx = this.ensureAudioContext();
+
+                const src = ctx.createBufferSource();
+                src.buffer = buf;
+                src.playbackRate.setValueAtTime(0.85 + Math.random() * 0.4, ctx.currentTime);
+
+                const gain = ctx.createGain();
+                gain.gain.setValueAtTime(0.45 + Math.random() * 0.3, ctx.currentTime);
+
+                src.connect(gain);
+                gain.connect(ctx.destination);
+                src.start(ctx.currentTime);
+            }
+
+            // ------------------------------------------
+            // GAME STATE MANAGEMENT
+            // ------------------------------------------
+            showMenu() {
+                this.state = 'MENU';
+                this.stopBGM();
+                this.menuScreen.classList.add('active');
+                this.gameUI.classList.remove('active');
+                this.pauseMenu.classList.remove('active');
+                this.endScreen.classList.remove('active');
+                this.minimapWrap.classList.add('hidden');
+                if (this.controls) {
+                    this.controls.unlock();
+                }
+            }
+
+            startGame() {
+                // Hide all overlays from previous state
+                this.pauseMenu.classList.remove('active');
+                this.endScreen.classList.remove('active');
+
+                // Generate new maze
+                const maze = generateMaze(ROWS, COLS);
+                this.hWalls = maze.hWalls;
+                this.vWalls = maze.vWalls;
+
+                // Build / rebuild 3D
+                this.buildMaze3D();
+
+                // Reset minimap (maze changed)
+                this.minimapDrawn = false;
+                this.minimapBg = null;
+
+                // Reset fog-of-war
+                this.visitedCells = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
+
+                // Reset state
+                this.state = 'PLAYING';
+                this.paused = false;
+                this.pauseAccum = 0;
+                this.gameStartTime = performance.now();
+
+                // Reset UI
+                this.menuScreen.classList.remove('active');
+                this.gameUI.classList.add('active');
+                this.endScreen.classList.remove('active');
+                this.minimapWrap.classList.remove('hidden');
+                this.timerEl.textContent = GAME_TIME;
+                this.timerEl.classList.remove('warning', 'danger');
+                this.hintEl.classList.remove('hidden');
+
+                // Hide hint after 5 seconds
+                clearTimeout(this._hintTimeout);
+                this._hintTimeout = setTimeout(() => {
+                    this.hintEl.classList.add('hidden');
+                }, 5000);
+
+                // Position player at start (cell 0,0)
+                this.camera.position.set(
+                    CELL_SIZE * 0.5, PLAYER_HEIGHT, CELL_SIZE * 0.5
+                );
+                this.camera.rotation.set(0, Math.PI, 0); // face south (+Z) into maze
+
+                // Request pointer lock
+                this.renderer.domElement.requestPointerLock();
+
+                // Start audio
+                this.ensureAudioContext();
+                this.startBGM();
+            }
+
+            win() {
+                if (this.state !== 'PLAYING') return;
+                this.state = 'WON';
+                this.stopBGM();
+                this.playVictory();
+                this.controls.unlock();
+
+                const elapsed = ((performance.now() - this.gameStartTime - this.pauseAccum) / 1000);
+                const remaining = Math.max(0, GAME_TIME - elapsed);
+
+                this.endScreen.classList.add('active');
+                this.gameUI.classList.remove('active');
+                this.endTitleEl.textContent = '🎉 恭喜通关！';
+                this.endTitleEl.className = 'win-title';
+                this.endSubEl.textContent = `用时 ${elapsed.toFixed(1)} 秒，剩余 ${remaining.toFixed(0)} 秒`;
+            }
+
+            lose() {
+                if (this.state !== 'PLAYING') return;
+                this.state = 'LOST';
+                this.stopBGM();
+                this.playDefeat();
+                this.controls.unlock();
+
+                this.endScreen.classList.add('active');
+                this.gameUI.classList.remove('active');
+                this.endTitleEl.textContent = '⏰ 时间耗尽！';
+                this.endTitleEl.className = 'lose-title';
+                this.endSubEl.textContent = '迷宫太复杂了……试试下一局？';
+            }
+
+            // ------------------------------------------
+            // UPDATE LOOP
+            // ------------------------------------------
+            animate() {
+                this.renderer.setAnimationLoop((time) => this.update(time));
+            }
+
+            update(timestamp) {
+                if (!this.lastTimestamp) this.lastTimestamp = timestamp;
+                const delta = Math.min(0.1, (timestamp - this.lastTimestamp) / 1000);
+                this.lastTimestamp = timestamp;
+
+                if (this.state === 'PLAYING' && !this.paused) {
+                    this.handleMovement(delta);
+                    this.updateTimer(timestamp);
+                    this.updateBGMIntensity();
+                    this.updateVisitedCells();
+                    this.updatePortals(timestamp);
+                    this.checkWinCondition();
+                    this.drawMinimap();
+                }
+
+                // Sky dome follows camera
+                if (this.skyDome) {
+                    this.skyDome.position.copy(this.camera.position);
+                }
+
+                this.renderer.render(this.scene, this.camera);
+            }
+
+            handleMovement(delta) {
+                const speed = MOVE_SPEED * delta;
+
+                // Get input
+                let moveX = 0, moveZ = 0;
+                if (this.keys['w'] || this.keys['arrowup'])    moveZ += 1;
+                if (this.keys['s'] || this.keys['arrowdown'])  moveZ -= 1;
+                if (this.keys['a'] || this.keys['arrowleft'])   moveX -= 1;
+                if (this.keys['d'] || this.keys['arrowright'])  moveX += 1;
+
+                // Mobile touch input
+                if (this.isMobile) {
+                    moveX += this.touchMove.x;
+                    moveZ += this.touchMove.z;
+                }
+
+                if (moveX === 0 && moveZ === 0) return;
+
+                // Normalize
+                const len = Math.sqrt(moveX * moveX + moveZ * moveZ);
+                moveX /= len;
+                moveZ /= len;
+
+                // Footstep sound
+                this.playFootstep();
+
+                // Camera-relative directions (projected to XZ plane)
+                const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+                forward.y = 0;
+                forward.normalize();
+
+                const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
+                right.y = 0;
+                right.normalize();
+
+                // World-space movement
+                const dx = (right.x * moveX + forward.x * moveZ) * speed;
+                const dz = (right.z * moveX + forward.z * moveZ) * speed;
+
+                // Sub-step collision to prevent tunneling through thin walls
+                const stepMax = WALL_THICK * 0.45; // step < wall thickness
+                const tp = new THREE.Vector3();
+
+                // Try X movement in sub-steps
+                const stepsX = Math.max(1, Math.ceil(Math.abs(dx) / stepMax));
+                const sdx = dx / stepsX;
+                let testX = this.camera.position.x;
+                let hitX = false;
+                for (let i = 0; i < stepsX; i++) {
+                    testX += sdx;
+                    tp.set(testX, this.camera.position.y, this.camera.position.z);
+                    if (this.testCollision(tp, PLAYER_RADIUS)) { hitX = true; break; }
+                }
+                if (!hitX) this.camera.position.x += dx;
+
+                // Try Z movement in sub-steps
+                const stepsZ = Math.max(1, Math.ceil(Math.abs(dz) / stepMax));
+                const sdz = dz / stepsZ;
+                let testZ = this.camera.position.z;
+                let hitZ = false;
+                for (let i = 0; i < stepsZ; i++) {
+                    testZ += sdz;
+                    tp.set(this.camera.position.x, this.camera.position.y, testZ);
+                    if (this.testCollision(tp, PLAYER_RADIUS)) { hitZ = true; break; }
+                }
+                if (!hitZ) this.camera.position.z += dz;
+
+                // Clamp to playable area (allow going through exit)
+                const minX = PLAYER_RADIUS;
+                const maxX = COLS * CELL_SIZE - PLAYER_RADIUS;
+                const minZ = PLAYER_RADIUS;
+                const maxZ = (ROWS + 1.5) * CELL_SIZE; // past exit
+
+                this.camera.position.x = Math.max(minX, Math.min(maxX, this.camera.position.x));
+                this.camera.position.z = Math.max(minZ, Math.min(maxZ, this.camera.position.z));
+
+                // Keep camera at player height
+                this.camera.position.y = PLAYER_HEIGHT;
+            }
+
+            testCollision(pos, radius) {
+                if (!this.hWalls || !this.vWalls) return false;
+                const S = CELL_SIZE;
+                const hw = HALF_THICK;
+                const tr = radius + hw;
+
+                const pc = Math.floor(pos.x / S);
+                const pr = Math.floor(pos.z / S);
+
+                // Horizontal walls (span along X, at fixed Z = r*S)
+                for (let r = Math.max(0, pr - 1); r <= Math.min(ROWS, pr + 2); r++) {
+                    for (let c = Math.max(0, pc - 1); c <= Math.min(COLS - 1, pc + 2); c++) {
+                        if (!this.hWalls[r][c]) continue;
+                        const wz = r * S;
+                        const wx0 = c * S;
+                        const wx1 = (c + 1) * S;
+                        // AABB vs circle: check overlap on both axes
+                        if (pos.x + radius <= wx0) continue;
+                        if (pos.x - radius >= wx1) continue;
+                        if (pos.z + radius <= wz - hw) continue;
+                        if (pos.z - radius >= wz + hw) continue;
+                        return true;
+                    }
+                }
+
+                // Vertical walls (span along Z, at fixed X = c*S)
+                for (let r = Math.max(0, pr - 1); r <= Math.min(ROWS - 1, pr + 2); r++) {
+                    for (let c = Math.max(0, pc - 1); c <= Math.min(COLS, pc + 2); c++) {
+                        if (!this.vWalls[r][c]) continue;
+                        const wx = c * S;
+                        const wz0 = r * S;
+                        const wz1 = (r + 1) * S;
+                        if (pos.z + radius <= wz0) continue;
+                        if (pos.z - radius >= wz1) continue;
+                        if (pos.x + radius <= wx - hw) continue;
+                        if (pos.x - radius >= wx + hw) continue;
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            checkWinCondition() {
+                // Exit is through the south wall of the last cell
+                // Win: player Z position past the exit gap
+                const exitCol = COLS - 1;
+                const exitX0 = exitCol * CELL_SIZE;
+                const exitX1 = (exitCol + 1) * CELL_SIZE;
+                const exitZ = ROWS * CELL_SIZE;
+
+                const pos = this.camera.position;
+                if (pos.z > exitZ + 0.5 &&
+                    pos.x > exitX0 - 0.3 && pos.x < exitX1 + 0.3) {
+                    this.win();
+                }
+            }
+
+            updateTimer(now) {
+                const elapsed = (now - this.gameStartTime - this.pauseAccum) / 1000;
+                const remaining = Math.max(0, GAME_TIME - elapsed);
+                const display = Math.ceil(remaining);
+
+                this.timerEl.textContent = display;
+
+                // Color transitions
+                this.timerEl.classList.remove('warning', 'danger');
+                if (remaining <= 10) {
+                    this.timerEl.classList.add('danger');
+                } else if (remaining <= 30) {
+                    this.timerEl.classList.add('warning');
+                }
+
+                if (remaining <= 0) {
+                    this.lose();
+                }
+            }
+
+            updateVisitedCells() {
+                if (!this.visitedCells) return;
+                const col = Math.floor(this.camera.position.x / CELL_SIZE);
+                const row = Math.floor(this.camera.position.z / CELL_SIZE);
+                if (row >= 0 && row < ROWS && col >= 0 && col < COLS) {
+                    // Reveal current cell + immediate neighbours
+                    for (let dr = -1; dr <= 1; dr++) {
+                        for (let dc = -1; dc <= 1; dc++) {
+                            const r = row + dr;
+                            const c = col + dc;
+                            if (r >= 0 && r < ROWS && c >= 0 && c < COLS) {
+                                this.visitedCells[r][c] = true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            updatePortals(time) {
+                // Animate entrance portal
+                if (this.entrancePortal) {
+                    this.animatePortal(this.entrancePortal, time);
+                }
+
+                // Animate exit portal
+                if (this.exitPortal) {
+                    this.animatePortal(this.exitPortal, time);
+                }
+
+                // Animate exit beacon sphere (pulse)
+                if (this.exitGlow) {
+                    const scale = 1 + Math.sin(time * 0.003) * 0.25;
+                    this.exitGlow.scale.setScalar(scale);
+                    this.exitGlow.rotation.y += 0.02;
+                    this.exitGlow.material.emissiveIntensity = 3 + Math.sin(time * 0.004) * 1.5;
+                }
+
+                // Animate exit trail particles
+                if (this.exitParticles) {
+                    this.exitParticles.rotation.y += 0.008;
+                    this.exitParticles.position.y =
+                        (ROWS * CELL_SIZE + 0.2) + Math.sin(time * 0.0025) * 0.4;
+                }
+            }
+
+            // ------------------------------------------
+            // MINIMAP
+            // ------------------------------------------
+            drawMinimap() {
+                const canvas = this.minimapCanvas;
+                const ctx = this.minimapCtx;
+                const size = canvas.width;
+                const CS = CELL_SIZE;
+                const mapW = COLS * CS;
+                const mapH = ROWS * CS;
+                const pad = size * 0.06;
+                const drawW = size - pad * 2;
+                const drawH = size - pad * 2;
+                const scale = Math.min(drawW / mapW, drawH / mapH);
+                const offsetX = pad + (drawW - mapW * scale) / 2;
+                const offsetY = pad + (drawH - mapH * scale) / 2;
+
+                const tx = (x) => offsetX + x * scale;
+                const tz = (z) => offsetY + z * scale;
+
+                ctx.clearRect(0, 0, size, size);
+
+                const visited = this.visitedCells;
+                if (!visited) return;
+
+                const isSeen = (r, c) => {
+                    if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return false;
+                    return visited[r][c];
+                };
+
+                // --- Draw visited cell backgrounds ---
+                for (let r = 0; r < ROWS; r++) {
+                    for (let c = 0; c < COLS; c++) {
+                        if (!visited[r][c]) continue;
+                        ctx.fillStyle = 'rgba(40,40,60,0.45)';
+                        ctx.fillRect(tx(c * CS), tz(r * CS), CS * scale, CS * scale);
+                    }
+                }
+
+                // --- Draw walls (fog-of-war: only near explored cells) ---
+                const LW = Math.max(1, scale * WALL_THICK * 1.5);
+                ctx.strokeStyle = '#6a6a7e';
+                ctx.lineWidth = LW;
+
+                for (let r = 0; r <= ROWS; r++) {
+                    for (let c = 0; c < COLS; c++) {
+                        if (!this.hWalls[r][c]) continue;
+                        if (!isSeen(r - 1, c) && !isSeen(r, c)) continue;
+                        ctx.beginPath();
+                        ctx.moveTo(tx(c * CS), tz(r * CS));
+                        ctx.lineTo(tx((c + 1) * CS), tz(r * CS));
+                        ctx.stroke();
+                    }
+                }
+
+                for (let r = 0; r < ROWS; r++) {
+                    for (let c = 0; c <= COLS; c++) {
+                        if (!this.vWalls[r][c]) continue;
+                        if (!isSeen(r, c - 1) && !isSeen(r, c)) continue;
+                        ctx.beginPath();
+                        ctx.moveTo(tx(c * CS), tz(r * CS));
+                        ctx.lineTo(tx(c * CS), tz((r + 1) * CS));
+                        ctx.stroke();
+                    }
+                }
+
+                // --- Unexplored cells: solid dark overlay ---
+                for (let r = 0; r < ROWS; r++) {
+                    for (let c = 0; c < COLS; c++) {
+                        if (visited[r][c]) continue;
+                        ctx.fillStyle = 'rgba(6, 6, 18, 0.92)';
+                        ctx.fillRect(tx(c * CS), tz(r * CS), CS * scale, CS * scale);
+                    }
+                }
+
+                // --- Entrance / Exit markers ---
+                if (visited[0]?.[0]) {
+                    ctx.fillStyle = 'rgba(68,255,68,0.5)';
+                    ctx.fillRect(tx(0) - 2, tz(0) - 3, 4, 4);
+                }
+                const ex = (COLS - 0.5) * CS;
+                if (visited[ROWS - 1]?.[COLS - 1]) {
+                    ctx.fillStyle = 'rgba(255,170,0,0.5)';
+                    ctx.fillRect(tx((COLS - 1) * CS + CS / 2) - 3, tz(ROWS * CS) - 2, 6, 6);
+                }
+                ctx.fillStyle = 'rgba(255,170,0,0.25)';
+                ctx.beginPath();
+                ctx.arc(tx(ex), tz((ROWS + 0.5) * CS), scale * 1.2, 0, Math.PI * 2);
+                ctx.fill();
+
+                // --- FOV fan ---
+                const px = this.camera.position.x;
+                const pz = this.camera.position.z;
+                const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+                const fAngle = Math.atan2(fwd.z, fwd.x);
+                const FOV = Math.PI / 3;
+                const fanR = CS * 1.6 * scale;
+
+                ctx.beginPath();
+                ctx.moveTo(tx(px), tz(pz));
+                ctx.arc(tx(px), tz(pz), fanR, fAngle - FOV / 2, fAngle + FOV / 2);
+                ctx.closePath();
+                ctx.fillStyle = 'rgba(0, 255, 100, 0.13)';
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(0, 255, 100, 0.35)';
+                ctx.lineWidth = 1.2;
+                ctx.stroke();
+
+                // Player dot
+                ctx.fillStyle = '#00ff66';
+                ctx.shadowColor = '#00ff66';
+                ctx.shadowBlur = 6;
+                ctx.beginPath();
+                ctx.arc(tx(px), tz(pz), scale * 0.38, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+            }
+        }
+
+        // ============================================================
+        // ENTRY POINT
+        // ============================================================
+        document.addEventListener('DOMContentLoaded', () => {
+            new MazeGame();
+        });
+    </script>
+</body>
+</html>
