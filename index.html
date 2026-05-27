@@ -371,12 +371,58 @@
                 }
             }
 
+            // Add loops — randomly remove internal walls to create cycles.
+            // This breaks the "always follow right wall" property of perfect mazes.
+            addLoops(hWalls, vWalls, rows, cols);
+
             // Entrance: remove north wall of cell (0,0)
             hWalls[0][0] = false;
             // Exit: remove south wall of last cell (rows-1, cols-1)
             hWalls[rows][cols - 1] = false;
 
             return { hWalls, vWalls };
+        }
+
+        // ============================================================
+        // LOOP GENERATOR — Removes random internal walls to create cycles
+        // ============================================================
+        function addLoops(hWalls, vWalls, rows, cols, removalRatio = 0.12) {
+            const candidates = [];
+
+            // Internal horizontal walls (skip top boundary r=0 and bottom boundary r=rows)
+            for (let r = 1; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    if (hWalls[r][c]) {
+                        candidates.push({ type: 'h', r, c });
+                    }
+                }
+            }
+
+            // Internal vertical walls (skip left boundary c=0 and right boundary c=cols)
+            for (let r = 0; r < rows; r++) {
+                for (let c = 1; c < cols; c++) {
+                    if (vWalls[r][c]) {
+                        candidates.push({ type: 'v', r, c });
+                    }
+                }
+            }
+
+            // Fisher-Yates shuffle
+            for (let i = candidates.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+            }
+
+            // Remove a portion of walls to create loops
+            const removeCount = Math.floor(candidates.length * removalRatio);
+            for (let i = 0; i < removeCount; i++) {
+                const wall = candidates[i];
+                if (wall.type === 'h') {
+                    hWalls[wall.r][wall.c] = false;
+                } else {
+                    vWalls[wall.r][wall.c] = false;
+                }
+            }
         }
 
         // ============================================================
