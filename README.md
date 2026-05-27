@@ -2,7 +2,7 @@
 
 每次进入都是全新随机生成的 3D 迷宫，在 100 秒内找到金色出口！
 
-点击体验 https://jwk000.github.io/ai-maze/[](https://jwk000.github.io/ai-maze/)
+点击体验 https://jwk000.github.io/ai-maze/
 
 
 ## 🎮 游戏玩法
