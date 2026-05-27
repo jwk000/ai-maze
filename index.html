@@ -320,7 +320,7 @@
         const ROWS = MAZE_SIZE;
 
         // ============================================================
-        // MAZE GENERATOR (Iterative Recursive Backtracker)
+        // MAZE GENERATOR (Randomized Prim's Algorithm)
         // ============================================================
         function generateMaze(rows, cols) {
             // horizontalWalls[r][c]: wall BELOW row r-1 (or top boundary for r=0) at column c
@@ -328,52 +328,75 @@
             // true = wall exists (blocked)
             const hWalls = Array.from({ length: rows + 1 }, () => Array(cols).fill(true));
             const vWalls = Array.from({ length: rows }, () => Array(cols + 1).fill(true));
-            const visited = Array.from({ length: rows }, () => Array(cols).fill(false));
+            const inMaze = Array.from({ length: rows }, () => Array(cols).fill(false));
 
-            const stack = [];
-            let current = { r: 0, c: 0 };
-            visited[0][0] = true;
-            stack.push(current);
+            // Pick random starting cell (avoids top-left bias from DFS)
+            const startR = Math.floor(Math.random() * rows);
+            const startC = Math.floor(Math.random() * cols);
+            inMaze[startR][startC] = true;
 
-            const dirs = [
-                { dr: -1, dc: 0, name: 'N' },
-                { dr: 1,  dc: 0, name: 'S' },
-                { dr: 0,  dc: 1, name: 'E' },
-                { dr: 0,  dc: -1, name: 'W' },
-            ];
+            // Frontier walls: walls between "in-maze" and "not-in-maze" cells
+            const frontier = [];
 
-            while (stack.length > 0) {
-                const { r, c } = current;
-                const neighbors = [];
-
-                for (const d of dirs) {
-                    const nr = r + d.dr;
-                    const nc = c + d.dc;
-                    if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && !visited[nr][nc]) {
-                        neighbors.push({ r: nr, c: nc, dir: d.name });
+            function addFrontierWalls(r, c) {
+                // N: wall between (r,c) and (r-1,c) → hWalls[r][c]
+                if (r > 0) {
+                    const nr = r - 1, nc = c;
+                    if (!inMaze[nr][nc]) {
+                        frontier.push({ r1: r, c1: c, r2: nr, c2: nc, wallR: r, wallC: c, type: 'h' });
                     }
                 }
-
-                if (neighbors.length > 0) {
-                    const next = neighbors[Math.floor(Math.random() * neighbors.length)];
-                    // Remove wall between current and next
-                    switch (next.dir) {
-                        case 'N': hWalls[r][c] = false; break;       // current's north wall
-                        case 'S': hWalls[r + 1][c] = false; break;   // next's north wall = current's south
-                        case 'E': vWalls[r][c + 1] = false; break;
-                        case 'W': vWalls[r][c] = false; break;
+                // S: wall between (r,c) and (r+1,c) → hWalls[r+1][c]
+                if (r < rows - 1) {
+                    const nr = r + 1, nc = c;
+                    if (!inMaze[nr][nc]) {
+                        frontier.push({ r1: r, c1: c, r2: nr, c2: nc, wallR: r + 1, wallC: c, type: 'h' });
                     }
-                    visited[next.r][next.c] = true;
-                    stack.push(next);
-                    current = next;
-                } else {
-                    current = stack.pop();
+                }
+                // E: wall between (r,c) and (r,c+1) → vWalls[r][c+1]
+                if (c < cols - 1) {
+                    const nr = r, nc = c + 1;
+                    if (!inMaze[nr][nc]) {
+                        frontier.push({ r1: r, c1: c, r2: nr, c2: nc, wallR: r, wallC: c + 1, type: 'v' });
+                    }
+                }
+                // W: wall between (r,c) and (r,c-1) → vWalls[r][c]
+                if (c > 0) {
+                    const nr = r, nc = c - 1;
+                    if (!inMaze[nr][nc]) {
+                        frontier.push({ r1: r, c1: c, r2: nr, c2: nc, wallR: r, wallC: c, type: 'v' });
+                    }
+                }
+            }
+
+            addFrontierWalls(startR, startC);
+
+            while (frontier.length > 0) {
+                // Pick a random frontier wall (swap-pop for O(1) removal)
+                const idx = Math.floor(Math.random() * frontier.length);
+                const f = frontier[idx];
+                frontier[idx] = frontier[frontier.length - 1];
+                frontier.pop();
+
+                // Only process if the target cell is still outside the maze
+                if (!inMaze[f.r2][f.c2]) {
+                    // Remove the wall — connect the new cell
+                    if (f.type === 'h') {
+                        hWalls[f.wallR][f.wallC] = false;
+                    } else {
+                        vWalls[f.wallR][f.wallC] = false;
+                    }
+                    inMaze[f.r2][f.c2] = true;
+                    addFrontierWalls(f.r2, f.c2);
                 }
             }
 
             // Add loops — randomly remove internal walls to create cycles.
-            // This breaks the "always follow right wall" property of perfect mazes.
-            addLoops(hWalls, vWalls, rows, cols);
+            // Breaks both "always follow right wall" and "head diagonally" heuristics.
+            addLoops(hWalls, vWalls, rows, cols, 0.20);
+
+            // Fill back walls that don't break connectivity — increases density
+            fillWalls(hWalls, vWalls, rows, cols, 0.25);
 
             // Entrance: remove north wall of cell (0,0)
             hWalls[0][0] = false;
@@ -386,7 +409,7 @@
         // ============================================================
         // LOOP GENERATOR — Removes random internal walls to create cycles
         // ============================================================
-        function addLoops(hWalls, vWalls, rows, cols, removalRatio = 0.12) {
+        function addLoops(hWalls, vWalls, rows, cols, removalRatio = 0.20) {
             const candidates = [];
 
             // Internal horizontal walls (skip top boundary r=0 and bottom boundary r=rows)
@@ -421,6 +444,81 @@
                     hWalls[wall.r][wall.c] = false;
                 } else {
                     vWalls[wall.r][wall.c] = false;
+                }
+            }
+        }
+
+        // ============================================================
+        // WALL FILLER — Re-adds internal walls that won't disconnect the maze
+        // Increases wall density without breaking solvability.
+        // ============================================================
+        function isConnected(hWalls, vWalls, rows, cols) {
+            const visited = Array.from({ length: rows }, () => Array(cols).fill(false));
+            const queue = [[0, 0]];
+            visited[0][0] = true;
+
+            while (queue.length > 0) {
+                const [r, c] = queue.shift();
+                if (r === rows - 1 && c === cols - 1) return true;
+
+                // N: passage open if hWalls[r][c] is false
+                if (r > 0 && !hWalls[r][c] && !visited[r - 1][c]) {
+                    visited[r - 1][c] = true;
+                    queue.push([r - 1, c]);
+                }
+                // S: passage open if hWalls[r + 1][c] is false
+                if (r < rows - 1 && !hWalls[r + 1][c] && !visited[r + 1][c]) {
+                    visited[r + 1][c] = true;
+                    queue.push([r + 1, c]);
+                }
+                // E: passage open if vWalls[r][c + 1] is false
+                if (c < cols - 1 && !vWalls[r][c + 1] && !visited[r][c + 1]) {
+                    visited[r][c + 1] = true;
+                    queue.push([r, c + 1]);
+                }
+                // W: passage open if vWalls[r][c] is false
+                if (c > 0 && !vWalls[r][c] && !visited[r][c - 1]) {
+                    visited[r][c - 1] = true;
+                    queue.push([r, c - 1]);
+                }
+            }
+            return false;
+        }
+
+        function fillWalls(hWalls, vWalls, rows, cols, fillRatio = 0.25) {
+            const candidates = [];
+
+            // Collect all open internal passages
+            for (let r = 1; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    if (!hWalls[r][c]) candidates.push({ type: 'h', r, c });
+                }
+            }
+            for (let r = 0; r < rows; r++) {
+                for (let c = 1; c < cols; c++) {
+                    if (!vWalls[r][c]) candidates.push({ type: 'v', r, c });
+                }
+            }
+
+            // Fisher-Yates shuffle
+            for (let i = candidates.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+            }
+
+            const targetCount = Math.floor(candidates.length * fillRatio);
+            let filled = 0;
+
+            for (const wall of candidates) {
+                if (filled >= targetCount) break;
+
+                const arr = wall.type === 'h' ? hWalls : vWalls;
+                arr[wall.r][wall.c] = true; // try re-filling
+
+                if (isConnected(hWalls, vWalls, rows, cols)) {
+                    filled++; // keep — wasn't a bridge
+                } else {
+                    arr[wall.r][wall.c] = false; // revert — would disconnect
                 }
             }
         }
@@ -478,8 +576,8 @@
                 this.controls = null;
 
                 // Scene objects
-                this.wallMesh = null;
-                this.wallVMesh = null;
+                this.wallMeshes = [];
+                this.wallVMeshes = [];
                 this.skyDome = null;
                 this.exitGlow = null;
                 this.exitParticles = null;
@@ -956,22 +1054,326 @@
             }
 
             // ------------------------------------------
+            // GRAFFITI TEXTURE GENERATOR (Procedural Canvas)
+            // ------------------------------------------
+            createGraffitiTexture(size = 512, seed = 0) {
+                // Deterministic pseudo-random based on seed
+                const rand = (s) => {
+                    s = Math.sin(s * 127.1 + seed * 311.7) * 43758.5453;
+                    return s - Math.floor(s);
+                };
+
+                const canvas = document.createElement('canvas');
+                canvas.width = size;
+                canvas.height = size;
+                const ctx = canvas.getContext('2d');
+
+                // --- 1. Base concrete / plaster layer ---
+                const baseGray = 180 + rand(1) * 40;
+                const imageData = ctx.createImageData(size, size);
+                for (let y = 0; y < size; y++) {
+                    for (let x = 0; x < size; x++) {
+                        const noise = (rand(x * 0.3 + y * 0.3 + 10) - 0.5) * 30;
+                        const brickNoise = (rand(Math.floor(y / 16) * 7 + 20) - 0.5) * 15;
+                        const g = Math.floor(baseGray + noise + brickNoise);
+                        const r = g + Math.floor((rand(x + y + 50) - 0.5) * 8);
+                        const b = g + Math.floor((rand(x + y + 100) - 0.5) * 8);
+                        const idx = (y * size + x) * 4;
+                        imageData.data[idx]     = Math.max(0, Math.min(255, r));
+                        imageData.data[idx + 1] = Math.max(0, Math.min(255, g));
+                        imageData.data[idx + 2] = Math.max(0, Math.min(255, b));
+                        imageData.data[idx + 3] = 255;
+                    }
+                }
+                ctx.putImageData(imageData, 0, 0);
+
+                // --- 2. Brick/mortar lines (subtle horizontal) ---
+                ctx.strokeStyle = 'rgba(0,0,0,0.06)';
+                ctx.lineWidth = 1;
+                for (let y = 0; y < size; y += 16) {
+                    const jitter = rand(y * 3 + 300) * 2 - 1;
+                    ctx.beginPath();
+                    ctx.moveTo(0, y + jitter);
+                    for (let x = 0; x < size; x += 32) {
+                        ctx.lineTo(x, y + jitter + (rand(x + y + 400) - 0.5) * 2);
+                    }
+                    ctx.stroke();
+                }
+                // Vertical brick lines (offset every other row)
+                ctx.strokeStyle = 'rgba(0,0,0,0.04)';
+                for (let row = 0; row < Math.floor(size / 16); row++) {
+                    const offset = (row % 2 === 0) ? 0 : 24;
+                    const y = row * 16;
+                    for (let x = offset; x < size; x += 48) {
+                        ctx.beginPath();
+                        ctx.moveTo(x, y);
+                        ctx.lineTo(x, y + 16);
+                        ctx.stroke();
+                    }
+                }
+
+                // --- 3. Spray paint splatters (colorful circles) ---
+                const colors = [
+                    [255, 60, 80],   // red
+                    [40, 180, 255],  // cyan
+                    [255, 200, 20],  // yellow
+                    [140, 60, 255],  // purple
+                    [50, 255, 100],  // green
+                    [255, 120, 30],  // orange
+                    [255, 50, 180],  // pink
+                    [30, 200, 200],  // teal
+                ];
+
+                const splatterCount = 30 + Math.floor(rand(2) * 20);
+                for (let i = 0; i < splatterCount; i++) {
+                    const cx = rand(i * 7 + 500) * size;
+                    const cy = rand(i * 7 + 600) * size;
+                    const ci = Math.floor(rand(i * 7 + 700) * colors.length);
+                    const [cr, cg, cb] = colors[ci];
+                    const alpha = 0.25 + rand(i * 7 + 800) * 0.4;
+
+                    // Main splat
+                    const radius = 20 + rand(i * 7 + 900) * 50;
+                    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+                    grad.addColorStop(0, `rgba(${cr},${cg},${cb},${alpha})`);
+                    grad.addColorStop(0.5, `rgba(${cr},${cg},${cb},${alpha * 0.4})`);
+                    grad.addColorStop(1, 'rgba(0,0,0,0)');
+                    ctx.fillStyle = grad;
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    // Drip from splatter
+                    const dripLen = 20 + rand(i * 7 + 1000) * 60;
+                    ctx.strokeStyle = `rgba(${cr},${cg},${cb},${alpha * 0.3})`;
+                    ctx.lineWidth = 1.5 + rand(i * 7 + 1100) * 3;
+                    ctx.beginPath();
+                    ctx.moveTo(cx, cy + radius * 0.5);
+                    ctx.lineTo(cx + (rand(i + 1200) - 0.5) * 10, cy + radius * 0.5 + dripLen);
+                    ctx.stroke();
+                }
+
+                // --- 4. Abstract tag marks / strokes ---
+                const tagCount = 5 + Math.floor(rand(3) * 8);
+                for (let i = 0; i < tagCount; i++) {
+                    const ci = Math.floor(rand(i * 13 + 1300) * colors.length);
+                    const [cr, cg, cb] = colors[ci];
+                    const alpha = 0.4 + rand(i * 13 + 1400) * 0.5;
+
+                    ctx.strokeStyle = `rgba(${cr},${cg},${cb},${alpha})`;
+                    ctx.lineWidth = 3 + rand(i * 13 + 1500) * 10;
+                    ctx.lineCap = 'round';
+                    ctx.lineJoin = 'round';
+
+                    const sx = rand(i * 13 + 1600) * size;
+                    const sy = rand(i * 13 + 1700) * size;
+                    ctx.beginPath();
+                    ctx.moveTo(sx, sy);
+
+                    const points = 3 + Math.floor(rand(i * 13 + 1800) * 4);
+                    for (let p = 0; p < points; p++) {
+                        const px = sx + (rand(i * 100 + p * 7 + 1900) - 0.5) * size * 0.6;
+                        const py = sy + (rand(i * 100 + p * 7 + 2000) - 0.5) * size * 0.6;
+                        ctx.lineTo(px, py);
+                    }
+                    ctx.stroke();
+                }
+
+                // --- 5. Small spray dots / freckles ---
+                const dotCount = 80 + Math.floor(rand(4) * 60);
+                for (let i = 0; i < dotCount; i++) {
+                    const dx = rand(i * 17 + 2100) * size;
+                    const dy = rand(i * 17 + 2200) * size;
+                    const ci = Math.floor(rand(i * 17 + 2300) * colors.length);
+                    const [cr, cg, cb] = colors[ci];
+                    const alpha = 0.15 + rand(i * 17 + 2400) * 0.4;
+                    ctx.fillStyle = `rgba(${cr},${cg},${cb},${alpha})`;
+                    ctx.beginPath();
+                    ctx.arc(dx, dy, 1 + rand(i + 2500) * 4, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // --- 6. Dark edges / vignette for depth ---
+                const vignetteGrad = ctx.createRadialGradient(size / 2, size / 2, size * 0.35, size / 2, size / 2, size * 0.7);
+                vignetteGrad.addColorStop(0, 'rgba(0,0,0,0)');
+                vignetteGrad.addColorStop(1, 'rgba(0,0,0,0.25)');
+                ctx.fillStyle = vignetteGrad;
+                ctx.fillRect(0, 0, size, size);
+
+                return canvas;
+            }
+
+            // ------------------------------------------
+            // WORLD-SPACE GRAFFITI TEXTURE (large canvas, block-based noise for perf)
+            // ------------------------------------------
+            createWorldGraffitiTexture(size = 2048) {
+                const canvas = document.createElement('canvas');
+                canvas.width = size;
+                canvas.height = size;
+                const ctx = canvas.getContext('2d');
+
+                // Seeded RNG
+                let s = 42;
+                const rand = () => {
+                    s = (s * 16807 + 0) % 2147483647;
+                    return (s - 1) / 2147483646;
+                };
+
+                // --- 1. Base concrete with block noise (fast: 64x64 grid, 4096 blocks) ---
+                const BLOCK = 32;
+                const baseGray = 175;
+                for (let by = 0; by < size; by += BLOCK) {
+                    for (let bx = 0; bx < size; bx += BLOCK) {
+                        const g = baseGray + Math.floor((rand() - 0.5) * 40);
+                        const r = g + Math.floor((rand() - 0.5) * 10);
+                        const b = g + Math.floor((rand() - 0.5) * 10);
+                        ctx.fillStyle = `rgb(${r},${g},${b})`;
+                        ctx.fillRect(bx, by, BLOCK, BLOCK);
+
+                        // Subtle grain within each block
+                        const grainColor = `rgba(0,0,0,${0.02 + rand() * 0.04})`;
+                        for (let gy = 0; gy < BLOCK; gy += 8) {
+                            for (let gx = 0; gx < BLOCK; gx += 8) {
+                                if (rand() > 0.5) {
+                                    ctx.fillStyle = grainColor;
+                                    ctx.fillRect(bx + gx, by + gy, 4, 4);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // --- 2. Brick/mortar lines ---
+                ctx.strokeStyle = 'rgba(0,0,0,0.05)';
+                ctx.lineWidth = 1;
+                const brickHeight = size / 96; // ~21px per brick row
+                const brickWidth = brickHeight * 3;
+                for (let row = 0; row < Math.floor(size / brickHeight); row++) {
+                    const y = row * brickHeight;
+                    const offset = (row % 2 === 0) ? 0 : brickWidth / 2;
+                    ctx.beginPath();
+                    ctx.moveTo(0, y);
+                    ctx.lineTo(size, y);
+                    ctx.stroke();
+                    ctx.strokeStyle = 'rgba(0,0,0,0.03)';
+                    for (let x = offset; x < size; x += brickWidth) {
+                        ctx.beginPath();
+                        ctx.moveTo(x, y);
+                        ctx.lineTo(x, y + brickHeight);
+                        ctx.stroke();
+                    }
+                    ctx.strokeStyle = 'rgba(0,0,0,0.05)';
+                }
+
+                // --- 3. Spray paint splatters ---
+                const colors = [
+                    [255, 60, 80], [40, 180, 255], [255, 200, 20],
+                    [140, 60, 255], [50, 255, 100], [255, 120, 30],
+                    [255, 50, 180], [30, 200, 200],
+                ];
+                const splatterCount = 60 + Math.floor(rand() * 40);
+                for (let i = 0; i < splatterCount; i++) {
+                    const cx = rand() * size;
+                    const cy = rand() * size;
+                    const ci = Math.floor(rand() * colors.length);
+                    const [cr, cg, cb] = colors[ci];
+                    const alpha = 0.2 + rand() * 0.35;
+
+                    const radius = 15 + rand() * 60;
+                    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+                    grad.addColorStop(0, `rgba(${cr},${cg},${cb},${alpha})`);
+                    grad.addColorStop(0.5, `rgba(${cr},${cg},${cb},${alpha * 0.35})`);
+                    grad.addColorStop(1, 'rgba(0,0,0,0)');
+                    ctx.fillStyle = grad;
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    // Drips
+                    const dripLen = 15 + rand() * 55;
+                    ctx.strokeStyle = `rgba(${cr},${cg},${cb},${alpha * 0.25})`;
+                    ctx.lineWidth = 1.5 + rand() * 3;
+                    ctx.beginPath();
+                    ctx.moveTo(cx, cy + radius * 0.4);
+                    ctx.lineTo(cx + (rand() - 0.5) * 12, cy + radius * 0.4 + dripLen);
+                    ctx.stroke();
+                }
+
+                // --- 4. Abstract tag strokes ---
+                const tagCount = 12 + Math.floor(rand() * 15);
+                for (let i = 0; i < tagCount; i++) {
+                    const ci = Math.floor(rand() * colors.length);
+                    const [cr, cg, cb] = colors[ci];
+                    const alpha = 0.4 + rand() * 0.45;
+                    ctx.strokeStyle = `rgba(${cr},${cg},${cb},${alpha})`;
+                    ctx.lineWidth = 3 + rand() * 12;
+                    ctx.lineCap = 'round';
+                    ctx.lineJoin = 'round';
+
+                    const sx = rand() * size;
+                    const sy = rand() * size;
+                    ctx.beginPath();
+                    ctx.moveTo(sx, sy);
+                    const points = 3 + Math.floor(rand() * 5);
+                    for (let p = 0; p < points; p++) {
+                        ctx.lineTo(
+                            sx + (rand() - 0.5) * size * 0.5,
+                            sy + (rand() - 0.5) * size * 0.5
+                        );
+                    }
+                    ctx.stroke();
+                }
+
+                // --- 5. Spray dots ---
+                const dotCount = 200 + Math.floor(rand() * 150);
+                for (let i = 0; i < dotCount; i++) {
+                    const dx = rand() * size;
+                    const dy = rand() * size;
+                    const ci = Math.floor(rand() * colors.length);
+                    const [cr, cg, cb] = colors[ci];
+                    const alpha = 0.1 + rand() * 0.35;
+                    ctx.fillStyle = `rgba(${cr},${cg},${cb},${alpha})`;
+                    ctx.beginPath();
+                    ctx.arc(dx, dy, 1 + rand() * 5, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // --- 6. Vignette ---
+                const vignette = ctx.createRadialGradient(
+                    size / 2, size / 2, size * 0.3,
+                    size / 2, size / 2, size * 0.7
+                );
+                vignette.addColorStop(0, 'rgba(0,0,0,0)');
+                vignette.addColorStop(1, 'rgba(0,0,0,0.22)');
+                ctx.fillStyle = vignette;
+                ctx.fillRect(0, 0, size, size);
+
+                return canvas;
+            }
+
+            // ------------------------------------------
             // BUILD MAZE 3D (InstancedMesh)
             // ------------------------------------------
             buildMaze3D() {
                 // Remove old walls
-                if (this.wallMesh) {
-                    this.scene.remove(this.wallMesh);
-                    this.wallMesh.geometry.dispose();
-                    this.wallMesh.material.dispose();
-                    this.wallMesh = null;
+                if (this.wallMeshes) {
+                    for (const m of this.wallMeshes) {
+                        this.scene.remove(m);
+                        m.geometry.dispose();
+                        m.material.map && m.material.map.dispose();
+                        m.material.dispose();
+                    }
                 }
-                if (this.wallVMesh) {
-                    this.scene.remove(this.wallVMesh);
-                    this.wallVMesh.geometry.dispose();
-                    this.wallVMesh.material.dispose();
-                    this.wallVMesh = null;
+                if (this.wallVMeshes) {
+                    for (const m of this.wallVMeshes) {
+                        this.scene.remove(m);
+                        m.geometry.dispose();
+                        m.material.map && m.material.map.dispose();
+                        m.material.dispose();
+                    }
                 }
+                this.wallMeshes = [];
+                this.wallVMeshes = [];
 
                 // Count walls
                 let count = 0;
@@ -985,68 +1387,97 @@
                 if (count === 0) return;
 
                 const unitGeo = new THREE.BoxGeometry(1, 1, 1);
-                // Cool white for horizontal walls (N/S-facing) — subtle blue-gray undertone
-                const wallMatH = new THREE.MeshStandardMaterial({
-                    color: 0xc4c8d4,
-                    roughness: 0.65,
-                    metalness: 0.03,
-                });
-                const mesh = new THREE.InstancedMesh(unitGeo, wallMatH, count);
-                mesh.castShadow = true;
-                mesh.receiveShadow = true;
 
+                // Generate 3 distinct graffiti textures for visual variety
+                const graffitiTextures = [];
+                const textureSeeds = [7, 93, 842];
+                for (let t = 0; t < 3; t++) {
+                    const canvas = this.createGraffitiTexture(1024, textureSeeds[t]);
+                    const tex = new THREE.CanvasTexture(canvas);
+                    tex.wrapS = THREE.RepeatWrapping;
+                    tex.wrapT = THREE.RepeatWrapping;
+                    tex.repeat.set(1.5, 0.8);
+                    tex.colorSpace = THREE.SRGBColorSpace;
+                    graffitiTextures.push(tex);
+                }
+
+                // Create 6 material groups: 3 for horizontal walls, 3 for vertical walls
+                // Different polygonOffset for h vs v prevents Z-fighting at corners
+                const hMats = graffitiTextures.map(tex =>
+                    new THREE.MeshStandardMaterial({
+                        map: tex,
+                        roughness: 0.75,
+                        metalness: 0.02,
+                        polygonOffset: true,
+                        polygonOffsetFactor: 1,
+                        polygonOffsetUnits: 1,
+                    })
+                );
+                const vMats = graffitiTextures.map(tex =>
+                    new THREE.MeshStandardMaterial({
+                        map: tex,
+                        roughness: 0.75,
+                        metalness: 0.02,
+                        polygonOffset: true,
+                        polygonOffsetFactor: -1,
+                        polygonOffsetUnits: -1,
+                    })
+                );
+
+                // Group walls by (row + col) % 3 to distribute textures
+                const hGroups = [[], [], []];
+                const vGroups = [[], [], []];
+
+                for (let r = 0; r <= ROWS; r++)
+                    for (let c = 0; c < COLS; c++)
+                        if (this.hWalls[r][c]) hGroups[(r + c) % 3].push({ r, c });
+
+                for (let r = 0; r < ROWS; r++)
+                    for (let c = 0; c <= COLS; c++)
+                        if (this.vWalls[r][c]) vGroups[(r + c) % 3].push({ r, c });
+
+                const hMeshes = [];
+                const vMeshes = [];
                 const dummy = new THREE.Object3D();
-                let idx = 0;
 
-                // Horizontal walls (span along X)
-                for (let r = 0; r <= ROWS; r++) {
-                    for (let c = 0; c < COLS; c++) {
-                        if (!this.hWalls[r][c]) continue;
-                        dummy.position.set(
-                            (c + 0.5) * CELL_SIZE,
-                            WALL_HEIGHT / 2,
-                            r * CELL_SIZE
-                        );
-                        dummy.scale.set(CELL_SIZE + WALL_THICK, WALL_HEIGHT, WALL_THICK);
-                        dummy.updateMatrix();
-                        mesh.setMatrixAt(idx++, dummy.matrix);
+                for (let g = 0; g < 3; g++) {
+                    if (hGroups[g].length > 0) {
+                        const mesh = new THREE.InstancedMesh(unitGeo, hMats[g], hGroups[g].length);
+                        mesh.castShadow = true;
+                        mesh.receiveShadow = true;
+                        let idx = 0;
+                        for (const { r, c } of hGroups[g]) {
+                            // Horizontal wall: extend HALF_THICK at start (negative X) for corner alignment
+                            dummy.position.set((c + 0.5) * CELL_SIZE - HALF_THICK / 2, WALL_HEIGHT / 2, r * CELL_SIZE);
+                            dummy.scale.set(CELL_SIZE + HALF_THICK, WALL_HEIGHT, WALL_THICK);
+                            dummy.updateMatrix();
+                            mesh.setMatrixAt(idx++, dummy.matrix);
+                        }
+                        mesh.instanceMatrix.needsUpdate = true;
+                        this.scene.add(mesh);
+                        hMeshes.push(mesh);
+                    }
+
+                    if (vGroups[g].length > 0) {
+                        const mesh = new THREE.InstancedMesh(unitGeo, vMats[g], vGroups[g].length);
+                        mesh.castShadow = true;
+                        mesh.receiveShadow = true;
+                        let idx = 0;
+                        for (const { r, c } of vGroups[g]) {
+                            // Vertical wall: extend HALF_THICK at start (negative Z) for corner alignment
+                            dummy.position.set(c * CELL_SIZE, WALL_HEIGHT / 2, (r + 0.5) * CELL_SIZE - HALF_THICK / 2);
+                            dummy.scale.set(WALL_THICK, WALL_HEIGHT, CELL_SIZE + HALF_THICK);
+                            dummy.updateMatrix();
+                            mesh.setMatrixAt(idx++, dummy.matrix);
+                        }
+                        mesh.instanceMatrix.needsUpdate = true;
+                        this.scene.add(mesh);
+                        vMeshes.push(mesh);
                     }
                 }
-                mesh.count = idx;
-                mesh.instanceMatrix.needsUpdate = true;
 
-                // Vertical walls (span along Z) — reuse unit geometry, scale for size
-                const wallMatV = new THREE.MeshStandardMaterial({
-                    color: 0xd0c8ba,
-                    roughness: 0.65,
-                    metalness: 0.03,
-                });
-                const vMesh = new THREE.InstancedMesh(unitGeo, wallMatV, count - idx + COLS);
-                vMesh.castShadow = true;
-                vMesh.receiveShadow = true;
-
-                let vIdx = 0;
-                const vDummy = new THREE.Object3D();
-                for (let r = 0; r < ROWS; r++) {
-                    for (let c = 0; c <= COLS; c++) {
-                        if (!this.vWalls[r][c]) continue;
-                        vDummy.position.set(
-                            c * CELL_SIZE,
-                            WALL_HEIGHT / 2,
-                            (r + 0.5) * CELL_SIZE
-                        );
-                        vDummy.scale.set(WALL_THICK, WALL_HEIGHT, CELL_SIZE + WALL_THICK);
-                        vDummy.updateMatrix();
-                        vMesh.setMatrixAt(vIdx++, vDummy.matrix);
-                    }
-                }
-                vMesh.count = vIdx;
-                vMesh.instanceMatrix.needsUpdate = true;
-
-                this.scene.add(mesh);
-                this.scene.add(vMesh);
-                this.wallMesh = mesh;
-                this.wallVMesh = vMesh;
+                this.wallMeshes = hMeshes;
+                this.wallVMeshes = vMeshes;
             }
 
             // ------------------------------------------
